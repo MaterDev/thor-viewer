@@ -534,7 +534,7 @@ const BACK_POLICIES = ['tap-escape-hold-back', 'escape', 'back'];
 let BACK_POLICY = 'tap-escape-hold-back';
 try { const v = localStorage.getItem('thorBackPolicy'); if (BACK_POLICIES.includes(v)) BACK_POLICY = v; } catch {}
 const BUTTON_KEYS = [['tap', 'Enter'], ['pageup', 'PageUp'], ['pagedown', 'PageDown'], ['prev', 'PageUp', true], ['next', 'PageDown', true],
-  ['menu', 'ContextMenu'], ['search', '/'], ['mark', ' ']];
+  ['menu', 'ContextMenu'], ['search', '/'], ['mark', ' '], ['snap', 'Home']];
 const ARROWS = [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['left', 'ArrowLeft'], ['right', 'ArrowRight']];
 let intentsOn = false, intentsUrl = null, intentsSeq = 0;
 const held = new Map();                                  // id -> { key, alt, next }: keys sent down that still owe a keyUp
@@ -628,7 +628,7 @@ const CALIB_STEPS = [
   ['chrome', 'HIDE / SHOW THE INTERFACE'],
   // optional, for apps that ask for controller keys (Skip if there is no spare button)
   ['prev', 'PREVIOUS SECTION  (optional: Alt+PageUp in apps)'], ['next', 'NEXT SECTION  (optional: Alt+PageDown in apps)'],
-  ['menu', 'MENU  (optional: ContextMenu in apps)'], ['search', 'SEARCH  (optional: / in apps)'], ['mark', 'MARK  (optional: Space in apps)'],
+  ['menu', 'MENU  (optional: ContextMenu in apps)'], ['search', 'SEARCH  (optional: / in apps)'], ['mark', 'MARK  (optional: Space in apps)'], ['snap', 'SNAP  (optional: Home in apps; e.g. X)'],
 ];
 const calib = { active: false, step: 0, baseline: new Set(), used: new Set(), prev: new Set(), result: {}, settleUntil: 0 };
 function startCalibration() {

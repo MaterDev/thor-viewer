@@ -187,7 +187,7 @@ function streamSocket() {
 const KEYS = {
   ArrowUp: ['ArrowUp', 38], ArrowDown: ['ArrowDown', 40], ArrowLeft: ['ArrowLeft', 37], ArrowRight: ['ArrowRight', 39],
   Enter: ['Enter', 13, '\r'], Escape: ['Escape', 27], PageUp: ['PageUp', 33], PageDown: ['PageDown', 34],
-  ContextMenu: ['ContextMenu', 93], '/': ['Slash', 191], ' ': ['Space', 32],
+  ContextMenu: ['ContextMenu', 93], '/': ['Slash', 191], ' ': ['Space', 32], Home: ['Home', 36], End: ['End', 35],
 };
 function keyEvent(p) {
   const k = KEYS[p.key]; if (!k || !['down', 'up'].includes(p.type)) return null;
