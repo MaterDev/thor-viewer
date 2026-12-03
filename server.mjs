@@ -193,7 +193,7 @@ function keyEvent(p) {
   const k = KEYS[p.key]; if (!k || !['down', 'up'].includes(p.type)) return null;
   const [code, vk, text] = k, down = p.type === 'down';
   return { type: down ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', key: p.key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
-    modifiers: p.alt ? 1 : 0, ...(down && text ? { text, unmodifiedText: text } : {}), ...(down && p.repeat ? { autoRepeat: true } : {}) };
+    modifiers: (p.alt ? 1 : 0) | (p.shift ? 8 : 0), ...(down && text ? { text, unmodifiedText: text } : {}), ...(down && p.repeat ? { autoRepeat: true } : {}) };
 }
 async function sendKey(p) {
   const e = keyEvent(p); if (!e) return { ok: false, reason: 'unknown key' };

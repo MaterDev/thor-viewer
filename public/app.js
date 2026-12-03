@@ -539,14 +539,17 @@ const ARROWS = [['up', 'ArrowUp'], ['down', 'ArrowDown'], ['left', 'ArrowLeft'],
 let intentsOn = false, intentsUrl = null, intentsSeq = 0;
 const held = new Map();                                  // id -> { key, alt, next }: keys sent down that still owe a keyUp
 let keyChain = Promise.resolve(), keysInFlight = 0, lastKeyAt = 0, stickDir = null, backDown = 0, backFired = false;
-function postKey(type, key, alt = false, repeat = false) {
+// pointer-v1 (a page that also declares it): arrows from the STICK carry Shift, so the page can tell the stick (move
+// a pointer) from the d-pad (hop between things). Without the token both send plain arrows, as before.
+let pointerV1 = false;
+function postKey(type, key, alt = false, repeat = false, shift = false) {
   if (repeat && keysInFlight > 3) return;               // a slow link drops repeats, never a down or an up
   keysInFlight++; lastKeyAt = Date.now();
-  const body = JSON.stringify({ type, key, alt, repeat });
+  const body = JSON.stringify({ type, key, alt, repeat, shift });
   keyChain = keyChain.then(() => fetch('/api/input/key', { method: 'POST', headers: { 'content-type': 'application/json' }, body })).catch(() => {}).then(() => { keysInFlight--; });
 }
-function keyDown(id, key, alt = false) { if (held.has(id)) return; held.set(id, { key, alt, next: performance.now() + REPEAT_DELAY }); postKey('down', key, alt); }
-function keyUp(id) { const h = held.get(id); if (!h) return; held.delete(id); postKey('up', h.key, h.alt); }
+function keyDown(id, key, alt = false, shift = false) { if (held.has(id)) return; held.set(id, { key, alt, shift, next: performance.now() + REPEAT_DELAY }); postKey('down', key, alt, false, shift); }
+function keyUp(id) { const h = held.get(id); if (!h) return; held.delete(id); postKey('up', h.key, h.alt, false, h.shift); }
 function releaseKeys() { for (const id of [...held.keys()]) keyUp(id); stickDir = null; backDown = 0; backFired = false; }
 function setIntents(on) {
   on = !!on; if (on !== intentsOn) releaseKeys();
@@ -564,11 +567,11 @@ function checkIntents(url) {
       if (seq !== intentsSeq) return;
       let r = null; try { r = await (await fetch('/api/input/intents?url=' + encodeURIComponent(url), { cache: 'no-store' })).json(); } catch {}
       if (seq !== intentsSeq) return;
-      if (r && r.url && !r.loading) { setIntents(r.ok); return; }
+      if (r && r.url && !r.loading) { pointerV1 = !!r.ok && /(^|[\s,])pointer-v1([\s,]|$)/.test(r.intents || ''); setIntents(r.ok); return; }
     }
   })();
 }
-function intentsPushed(r) { if (!r || !r.url || r.loading) return; intentsSeq++; setIntents(r.ok); }   // Live: the server read a new context
+function intentsPushed(r) { if (!r || !r.url || r.loading) return; intentsSeq++; pointerV1 = !!r.ok && /(^|[\s,])pointer-v1([\s,]|$)/.test(r.intents || ''); setIntents(r.ok); }   // Live: the server read a new context
 function resetIntents() { intentsSeq++; intentsUrl = null; setIntents(false); }
 const viewerPanelOpen = () => drawer.classList.contains('open') || urlwrap.classList.contains('open') || document.activeElement === key
   || !$('settings').classList.contains('hidden') || !$('controls').classList.contains('hidden') || !$('calib').classList.contains('hidden');
@@ -578,10 +581,14 @@ function padIntents(b, edge, lx, ly, rx, ry) {
   if (mag < (stickDir ? STICK_OFF : STICK_ON)) stickDir = null;
   else { const d = Math.abs(lx) > Math.abs(ly) ? (lx > 0 ? 'right' : 'left') : (ly > 0 ? 'down' : 'up'); if (!stickDir || (d !== stickDir && mag >= STICK_ON)) stickDir = d; }
   for (const [dir, k] of ARROWS) {
-    const want = b[DPAD[dir]] || stickDir === dir, id = 'arrow-' + dir, h = held.get(id);
-    if (want && !h) keyDown(id, k);
-    else if (want && now >= h.next) { h.next = Math.max(h.next + REPEAT_EVERY, now - REPEAT_EVERY); postKey('down', k, false, true); }
-    else if (!want && h) keyUp(id);
+    // under pointer-v1 the d-pad and the stick are two sources (plain / Shift); otherwise one, as before
+    const srcs = pointerV1 ? [['arrow-' + dir, b[DPAD[dir]], false], ['stick-' + dir, stickDir === dir, true]] : [['arrow-' + dir, b[DPAD[dir]] || stickDir === dir, false]];
+    for (const [id, want, shift] of srcs) {
+      const h = held.get(id);
+      if (want && !h) keyDown(id, k, false, shift);
+      else if (want && now >= h.next) { h.next = Math.max(h.next + REPEAT_EVERY, now - REPEAT_EVERY); postKey('down', k, false, true, shift); }
+      else if (!want && h) keyUp(id);
+    }
   }
   for (const [act, k, alt] of BUTTON_KEYS) {
     const i = BIND[act], id = 'btn-' + act; if (i == null) continue;
