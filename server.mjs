@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as live from './live-bridge.mjs';
+import { perfTarget } from './perf-auto.mjs';   // auto `perf` from the device's heat (pure; tested in test/perf.test.mjs)
 import { applyPins } from './public/pins.js';   // pinned tabs (shared with the page)   // Live Page Mode (CDP to the viewer's own page)
 
 const PORT = Number(process.env.PORT || 4850);
@@ -56,6 +57,7 @@ const SETTINGS = {                              // key -> { values, default }: t
   theme:  { values: ['standard', 'solid'], default: 'standard' },
   chrome: { values: ['shown', 'hidden'], default: 'shown' },   // 'hidden' = app hides its own UI too
   input:  { values: ['touch', 'controller'], default: 'touch' }, // what Key last used, so an app can show its button legend
+  perf:   { values: ['full', 'eco', 'low'], default: 'full' },  // how much an app may spend; auto from the device's heat (below)
 };
 const DEFAULT_STATE = Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v.default]));
 let stateCache = null;
@@ -82,6 +84,32 @@ async function setState(patch) {
   }
   return { state: next, changed };
 }
+// ---------- perf: auto from the device's heat, or Key's override ----------
+// The mode (auto | full | eco | low) is the viewer's own setting, kept beside the state file; in auto the `perf` key
+// follows the temperatures readTemp() already reads (°C here; the stats bar shows °F), with hysteresis:
+//   eco  when battery ≥ 45 °C (113 °F) or CPU ≥ 85 °C (185 °F); low when battery ≥ 50 °C (122 °F) or CPU ≥ 93 °C (200 °F)
+//   going up takes the median of the last 3 samples (one minute), so a CPU spike doesn't count;
+//   coming down takes 9 samples in a row (three minutes) at least 2 °C under the level's thresholds.
+// Sampled every 20 s from the server (no page needed); one sysfs read of a few files each time.
+const PERF_MODE_FILE = STATE_FILE.replace(/[^/]*$/, 'perf-mode');
+const PERF_MODES = ['auto', 'full', 'eco', 'low'];
+let perfMode = null; const perfSamples = [];
+async function getPerfMode() { if (perfMode) return perfMode; try { const v = (await readFile(PERF_MODE_FILE, 'utf8')).trim(); perfMode = PERF_MODES.includes(v) ? v : 'auto'; } catch { perfMode = 'auto'; } return perfMode; }
+async function setPerfMode(m) {
+  if (!PERF_MODES.includes(m)) return false; perfMode = m;
+  await mkdir(PERF_MODE_FILE.replace(/\/[^/]*$/, ''), { recursive: true }).catch(() => {}); await writeFile(PERF_MODE_FILE, m);
+  if (m !== 'auto') await pushPerf(m); else { perfSamples.length = 0; await pushPerf('full'); } // auto starts from full and climbs if hot
+  return true;
+}
+async function pushPerf(v) { const { changed } = await setState({ perf: v }); if (changed.length) await applyState(true, changed); }
+async function perfTick() {
+  if ((await getPerfMode()) !== 'auto') return;
+  const t = await readTemp(); perfSamples.push({ battery: t.battery, cpu: t.cpu }); if (perfSamples.length > 12) perfSamples.shift();
+  const cur = (await getState()).perf; const next = perfTarget(perfSamples, cur);
+  if (next !== cur) await pushPerf(next);
+}
+setInterval(() => { perfTick().catch(() => {}); }, 20000).unref?.();
+
 // The script sent into the hosted page. Defaults are expressed as "no attribute", so a fresh page is correct.
 const stateJs = (state, changed) => `(() => { const s = ${JSON.stringify(state)}, c = ${JSON.stringify(changed)}, d = ${JSON.stringify(DEFAULT_STATE)};
   const go = () => { const r = document.documentElement; if (!r) return;
@@ -373,7 +401,13 @@ createServer(async (req, res) => {
   if ((path === '/api/app' || path === '/api/theme') && req.method === 'GET') {
     const state = await getState();
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' });
-    return res.end(JSON.stringify(path === '/api/theme' ? { theme: state.theme } : { state, settings: SETTINGS }));
+    return res.end(JSON.stringify(path === '/api/theme' ? { theme: state.theme } : { state, settings: SETTINGS, perfMode: await getPerfMode() }));
+  }
+  // POST /api/app/perf-mode {mode: auto|full|eco|low} -> Key's override of the auto `perf` key
+  if (path === '/api/app/perf-mode' && req.method === 'POST') {
+    let body = ''; for await (const c of req) body += c; let p = {}; try { p = JSON.parse(body || '{}'); } catch {}
+    const ok = await setPerfMode(p.mode);
+    res.writeHead(ok ? 200 : 400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok, mode: perfMode, state: await getState() }));
   }
   if (/^\/api\/(app|theme)(\/(apply|command))?$/.test(path) && req.method === 'POST') {
     if (!/^application\/json/.test(req.headers['content-type'] || '')) { res.writeHead(415); return res.end(); }

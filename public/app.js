@@ -8,8 +8,8 @@
 // Adding a setting later means adding a key, not new plumbing.
 // ?theme= / ?chrome= override locally for testing (not saved); localStorage is only a first-paint cache.
 const SETTINGS = { theme: { values: ['standard', 'solid'], default: 'standard' }, chrome: { values: ['shown', 'hidden'], default: 'shown' },
-  input: { values: ['touch', 'controller'], default: 'touch' } };
-const state = { theme: 'standard', chrome: 'shown', input: 'touch' };
+  input: { values: ['touch', 'controller'], default: 'touch' }, perf: { values: ['full', 'eco', 'low'], default: 'full' } };
+const state = { theme: 'standard', chrome: 'shown', input: 'touch', perf: 'full' };
 const currentTheme = () => state.theme;
 const uiHidden = () => state.chrome === 'hidden';
 function applyLocally(k, v) {
@@ -326,8 +326,17 @@ function buildSettings() {
   if (body.childElementCount) { markTheme(); return; }
   body.innerHTML = '<h3>Theme</h3><div class="crow" role="radiogroup" aria-label="Theme"></div><p class="note">Standard is frosted glass. Solid uses the same muted colours with opaque surfaces and no blur (lighter on the GPU).</p>'
     + '<h3>Interface</h3><div class="crow"><button class="btn" id="chromeBtn">Hide the interface</button></div>'
-    + '<p class="note">Hides the viewer\u2019s controls and asks the app inside to hide its own. A faint button in the top-right brings everything back; the controller button bound to HIDE / SHOW does the same.</p>';
+    + '<p class="note">Hides the viewer\u2019s controls and asks the app inside to hide its own. A faint button in the top-right brings everything back; the controller button bound to HIDE / SHOW does the same.</p>'
+    + '<h3>Performance</h3><div class="crow" id="perfRow" role="radiogroup" aria-label="Performance"></div><p class="note" id="perfNote">Tells the app inside how much it may spend (its <code>perf</code> key). Auto follows the device\u2019s heat: eco from 113\u00b0F battery or 185\u00b0F CPU, low from 122\u00b0F or 200\u00b0F, back down after three cooler minutes.</p>';
   body.querySelector('#chromeBtn').onclick = () => { toggleChrome(); $('settings').classList.add('hidden'); };
+  // performance: auto (from heat) or a fixed level; the server holds the mode and pushes `perf`
+  const markPerf = (mode) => { for (const b of body.querySelectorAll('[data-perfmode]')) { const on = b.dataset.perfmode === mode; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); } };
+  for (const [id, label] of [['auto', 'Auto'], ['full', 'Full'], ['eco', 'Eco'], ['low', 'Low']]) {
+    const b = document.createElement('button'); b.className = 'btn'; b.dataset.perfmode = id; b.textContent = label; b.setAttribute('role', 'radio');
+    b.onclick = () => fetch('/api/app/perf-mode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: id }) }).then((r) => r.json()).then((r) => { markPerf(r.mode); if (r.state?.perf) setSetting('perf', r.state.perf, false); }).catch(() => {});
+    body.querySelector('#perfRow').append(b);
+  }
+  fetch('/api/app').then((r) => r.json()).then((r) => markPerf(r.perfMode || 'auto')).catch(() => {});
   for (const [id, label] of [['standard', 'Standard'], ['solid', 'Solid']]) {
     const b = document.createElement('button'); b.className = 'btn'; b.dataset.theme = id; b.textContent = label; b.setAttribute('role', 'radio');
     b.onclick = () => { setTheme(id, true); markTheme(); };

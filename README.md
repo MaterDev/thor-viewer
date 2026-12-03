@@ -92,6 +92,28 @@ The Thor's built-in pad reports as a non-standard "Odin Controller" with variabl
 
 **Apps that ask for keys.** A page can declare `<meta name="gamepad-intents" content="keys-v1">`. For such a page the viewer sends real keyboard events instead of scrolling, so the app needs no gamepad code and works the same with a desktop keyboard: D-pad and left stick send arrow keys (with key repeat), A sends Enter, B sends Escape on a tap and goes back when held, page up/down send PageUp/PageDown, and optional calibrated buttons send Alt+PageUp/PageDown (previous/next section), ContextMenu (menu), `/` (search) and Space (mark). The right stick still scrolls, and the drawer, address bar and hide buttons work as everywhere. Pages without the tag behave exactly as before. The viewer also tells the app whether Key is using the controller or touch (`input` in the app contract), so it can show a button legend.
 
+## The app contract
+
+The viewer pushes a small state object into the page it shows. Each key becomes `<html data-KEY>` when it differs
+from its default, and the page gets one `thor:state` event (`detail: {state, changed}`). An app reads `?KEY=` on first
+load and the data attributes, listens for `thor:state`, and ignores keys it doesn't know.
+
+| Key | Values | Meaning |
+|---|---|---|
+| `theme` | `standard` (default) · `solid` | Glass, or opaque with no blur |
+| `chrome` | `shown` (default) · `hidden` | Hide the app's own controls along with the viewer's |
+| `input` | `touch` (default) · `controller` | What Key last used, for a button legend |
+| `perf` | `full` (default) · `eco` · `low` | How much the app may spend. eco: device pixel ratio 1, smaller textures, fewer labels. low: the lightest drawing, no heavy views unless asked |
+
+`perf` is set in Settings → Performance: Auto, or a fixed Full, Eco or Low. In Auto the server sets it from the
+device's temperatures every 20 s (`perf-auto.mjs`):
+- eco from 45 °C (113 °F) battery or 85 °C (185 °F) CPU;
+- low from 50 °C (122 °F) or 93 °C (200 °F);
+- it steps up on the median of three samples, so a CPU spike doesn't count;
+- it steps down only after nine samples (three minutes) at least 2 °C cooler.
+
+The mode is kept in `perf-mode` beside the state file. `GET /api/app` returns it as `perfMode`; `POST /api/app/perf-mode {mode}` sets it.
+
 ## Known limitations
 
 - Frames are JPEG images, not video; very fast animation can look choppy even when the frame rate is high.
