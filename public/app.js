@@ -447,8 +447,20 @@ function moveCursor(dx, dy) { cursor.x = Math.max(0, Math.min(fw - 1, cursor.x +
 // so the action->button map is learned by in-app calibration and saved. D-pad and sticks are stable.
 const DEFAULT_BIND = { tap: 1, back: 2, tabs: 3, address: 4, pageup: 5, pagedown: 6, chrome: 7 };   // chrome = hide/show all interface
 const DPAD = { up: 12, down: 13, left: 14, right: 15 };
-let BIND = { ...DEFAULT_BIND };
-try { const s = JSON.parse(localStorage.getItem('thorButtons') || 'null'); if (s) BIND = { ...DEFAULT_BIND, ...s }; } catch {}
+// One button, one action: a calibration that skipped a step used to leave that step's DEFAULT index in place, so a
+// default (chrome = 7) could share a physical button with a calibrated one (page down = 7, R2 on the Thor) and that
+// button did both (an app's zoom-in also hid the interface). Defaults now yield to any calibrated use of their index,
+// and a skipped step binds nothing.
+function bindFrom(saved) {
+  const b = { ...DEFAULT_BIND, ...(saved || {}) };
+  if (saved) for (const [k, v] of Object.entries(DEFAULT_BIND)) if (!(k in saved) && Object.entries(saved).some(([k2, v2]) => k2 !== k && v2 === v)) b[k] = null;
+  // older saves stored the merged map, defaults included: where two actions share a button, the one still sitting on
+  // its default index is the leftover, and gives way to the one that was calibrated onto that button
+  for (const [k, v] of Object.entries(b)) if (v != null && DEFAULT_BIND[k] === v && Object.entries(b).some(([k2, v2]) => k2 !== k && v2 === v && DEFAULT_BIND[k2] !== v2)) b[k] = null;
+  return b;
+}
+let BIND = bindFrom(null);
+try { const s = JSON.parse(localStorage.getItem('thorButtons') || 'null'); if (s) BIND = bindFrom(s); } catch {}
 let padTimer = null, prevButtons = [], rest = null, stillFor = 0, prevAx = null; // rest: axis values once the sticks have been still for 1s (a hat or trigger can rest at -1)
 const dead = v => Math.abs(v) < 0.2 ? 0 : v;
 const rel = (v, i) => { if (!rest) return 0; const r = rest[i] || 0; return Math.abs(r) > 0.9 ? 0 : dead(v - r); };
@@ -627,7 +639,7 @@ function startCalibration() {
 }
 function endCalibration(save) {
   calib.active = false; $('calib').classList.add('hidden');
-  if (save) { BIND = { ...DEFAULT_BIND, ...calib.result }; try { localStorage.setItem('thorButtons', JSON.stringify(BIND)); } catch {} }
+  if (save) { BIND = bindFrom(calib.result); try { localStorage.setItem('thorButtons', JSON.stringify(calib.result)); } catch {} }
 }
 function renderCalib() {
   const done = calib.step >= CALIB_STEPS.length;
@@ -650,7 +662,7 @@ function calibCapture(pad) {
   calib.prev = pressed;
 }
 $('calibStart').onclick = startCalibration;
-$('calibSkip').onclick = () => { if (calib.step < CALIB_STEPS.length) { calib.step++; renderCalib(); } };
+$('calibSkip').onclick = () => { if (calib.step < CALIB_STEPS.length) { calib.result[CALIB_STEPS[calib.step][0]] = null; calib.step++; renderCalib(); } };   // skipped = bound to nothing
 $('calibDone').onclick = () => endCalibration(true);
 $('calibCancel').onclick = () => endCalibration(false);
 

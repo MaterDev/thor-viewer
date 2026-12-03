@@ -88,6 +88,12 @@ Design: worldbuilding `docs/architecture.md` §9 (Rocky's ruling). Apps contain 
 
 Buttons are learned by in-app calibration, not hardcoded, because the Thor pad ("Odin Controller", non-standard) has variable indices and phantom/sticky buttons (9 always, 4 intermittently). Controls panel (? button) has "Calibrate controller": it samples held/phantom buttons first (500ms) to exclude them, then steps through each action (tap, back, tabs, address bar, page up, page down, hide, then the optional previous section, next section, menu, search, mark for intents apps; Skip any without a spare button) capturing one fresh button-down each, and saves the action->index map to localStorage ("thorButtons"). `BIND` loads it at startup over `DEFAULT_BIND`.
 
+**One button, one action (2026-12-03).** A skipped calibration step used to keep its default index, so a default
+(hide = 7) could share a physical button with a calibrated action (page down = 7, R2): R2 then zoomed in *and* hid the
+interface. `bindFrom()` now gives every default way to a calibrated use of its index, a skipped step binds nothing,
+and old saves (which stored the merged map) are repaired on load: the action still on its default index yields.
+Re-calibrate to give "hide / show" a button of its own. Test: `node --test test/bind.test.mjs`.
+
 Stable, not calibrated: D-pad = 12/13/14/15 (`DPAD`), left stick = axes 0/1 (scroll), right stick = axes 2/3 (pointer). Start, Select, L3, R3 are intercepted by Android/AYN Game Assistant and often do not reach the page; if calibration can't capture a button, use Skip and pick a working one.
 
 localStorage is per browser/origin, so calibration is per device browser (and separate in the Playwright test browser).
