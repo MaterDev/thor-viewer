@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="gamepad-intents" content="keys-v1">
+<title>Intents fixture (opted in)</title>
+<!-- control-system v1: a page that asks the viewer for controller keys. Logs every keydown with isTrusted,
+     and counts clicks on a focused button, so a test can prove Enter fires its default action. -->
+<body style="height:4000px;font:16px sans-serif">
+<h1>gamepad-intents: keys-v1</h1>
+<button id="go" autofocus>Go</button>
+<script>
+  window.__keys = []; window.__ups = []; window.__clicks = 0;
+  addEventListener('keydown', e => __keys.push({ key: e.key, code: e.code, keyCode: e.keyCode, alt: e.altKey, trusted: e.isTrusted, repeat: e.repeat }), true);
+  addEventListener('keyup', e => __ups.push(e.key), true);
+  document.getElementById('go').addEventListener('click', e => { __clicks++; __lastClickTrusted = e.isTrusted; });
+  document.getElementById('go').focus();
+</script>

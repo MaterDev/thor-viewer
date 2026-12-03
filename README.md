@@ -90,6 +90,8 @@ Files:
 
 The Thor's built-in pad reports as a non-standard "Odin Controller" with variable button indices and phantom/sticky buttons, so the action-to-button map is **learned by in-app calibration**, not hardcoded. The Controls panel (the **?** button) has *Calibrate controller*: it first samples held and phantom buttons to exclude them, then steps through each action (tap, back, tabs, address bar, page up, page down), capturing one fresh press for each, and saves the map. The D-pad and sticks are stable and not calibrated: D-pad and left stick scroll, right stick moves the on-screen pointer. Calibration is stored per device browser.
 
+**Apps that ask for keys.** A page can declare `<meta name="gamepad-intents" content="keys-v1">`. For such a page the viewer sends real keyboard events instead of scrolling, so the app needs no gamepad code and works the same with a desktop keyboard: D-pad and left stick send arrow keys (with key repeat), A sends Enter, B sends Escape on a tap and goes back when held, page up/down send PageUp/PageDown, and optional calibrated buttons send Alt+PageUp/PageDown (previous/next section), ContextMenu (menu), `/` (search) and Space (mark). The right stick still scrolls, and the drawer, address bar and hide buttons work as everywhere. Pages without the tag behave exactly as before. The viewer also tells the app whether Key is using the controller or touch (`input` in the app contract), so it can show a button legend.
+
 ## Known limitations
 
 - Frames are JPEG images, not video; very fast animation can look choppy even when the frame rate is high.

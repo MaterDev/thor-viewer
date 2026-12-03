@@ -50,8 +50,8 @@ export function create(shell) {
     const t = activeTab();
     if (ev.type === 'url' && ev.url && !ev.url.startsWith('about:')) {
       if (t && t.url !== ev.url) { t.url = ev.url; save(); publishTabs(); }
-      shell.setUrl(ev.url); shell.addHistory(ev.url);
-    } else if (ev.type === 'title' && t) { t.title = ev.title; save(); publishTabs(); }
+      shell.setUrl(ev.url); shell.addHistory(ev.url); shell.navigated?.(ev.url);
+    } else if (ev.type === 'intents') shell.intents?.(ev); else if (ev.type === 'title' && t) { t.title = ev.title; save(); publishTabs(); }
     else if (ev.type === 'console' || ev.type === 'error') shell.addLog(ev.level || 'log', ev.text);
     else if (ev.type === 'mode') note(ev.mode === 'borrowed' ? ev.until : 0);
     else if (ev.type === 'open' && ev.url) this_.open(ev.url);   // the agent asked to open a page

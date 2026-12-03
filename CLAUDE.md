@@ -7,6 +7,7 @@ Full-screen live view of Claude's browser (the agent-browser `thor` session) for
 ```
 node server.mjs      # http://127.0.0.1:4850/  (fixed port; don't change)
 npm test             # 23-check end-to-end smoke test; needs the viewer and agent-browser running
+npm run test:intents # controller intents: isolated viewer on 4853 + own session, fake pad (safe while Key works)
 npm run build:icons  # regenerate public/icons.svg from @carbon/icons after editing tools/build-icons.mjs
 node --import /home/key/.local/share/playwright-mcp/platform-linux.mjs tools/screenshots.mjs   # README images
 ```
@@ -45,6 +46,7 @@ which keys changed. `theme` is just a key. One-shot actions that are not state g
 |---|---|---|
 | `theme` | `standard` (default, frosted glass, no attribute) · `solid` | Same palette, opaque, no `backdrop-filter`. |
 | `chrome` | `shown` (default) · `hidden` | Hide the interface: the viewer hides its own controls **and the app hides its own**. One faint button (top-right, 12% opacity) brings it back, as does the controller button bound to HIDE / SHOW. |
+| `input` | `touch` (default) · `controller` | What Key last used: any bound pad button or stick → `controller`; a tap on the Stream picture (or, in Live, focus moving into the frame) → `touch`. Apps use it to show their button legend. |
 
 - State lives at `~/.local/state/thor-viewer/app-state.json` (`THOR_APP_STATE_FILE`); the old theme file is
   migrated once. `GET /api/app` → `{state, settings}`; `POST /api/app {key: value}` changes and pushes;
@@ -72,9 +74,19 @@ which keys changed. `theme` is just a key. One-shot actions that are not state g
 - **Controller:** shows up as "Odin Controller (Vendor: 2020 Product: 0111)", `mapping: ""`; axes 0/1 are the left stick. Axis rest values are sampled after 1s of stillness. Button indices are still a guess; presses are logged to the input log for mapping.
 - **Testing by hand:** load the viewer with the Playwright MCP tools, dispatch `mousedown`/`mouseup` on `#screen` at `view.x + x*view.scale`, verify with `agent-browser get text`, and close the test page promptly. `pkill -f` kills the Bash tool's own shell; kill by PID.
 
+## Controller intents (control-system v1)
+
+Design: worldbuilding `docs/architecture.md` §9 (Rocky's ruling). Apps contain no gamepad code; the viewer turns the pad into **trusted keys** for pages that ask.
+- **Opt-in:** `<meta name="gamepad-intents" content="keys-v1">`. The server reads it on every navigation in both modes (`GET /api/input/intents[?url=]`; Live also pushes an `intents` SSE event on each new frame context) and **fails closed**: no tag, still loading or unreadable = today's behaviour. `POST /api/input/key {type: down|up, key, alt, repeat}` answers 409 unless the last reading of the current page said `keys-v1`, and accepts only the non-printing keys in `KEYS` (server.mjs) plus `/` and Space, sent without text.
+- **Map** (`padIntents` in `public/app.js`): D-pad / left stick → arrows (stick digitised with hysteresis 0.5/0.3, one direction at a time; auto-repeat 400/80 ms), tap (A) → Enter, pageup/pagedown → PageUp/PageDown, optional calibrated `prev`/`next` → Alt+PageUp/PageDown, `menu` → ContextMenu, `search` → `/`, `mark` → Space. Right stick still scrolls. Tabs, address and hide keep their meaning; while any viewer panel is open the pad behaves as before. Held keys are released on blur (not when focus goes into the live frame), page hide, mode switch, navigation and when the drawer or address bar opens.
+- **B is PENDING KEY'S RULING** (§9 amendment 4). Default is Rocky's proposal: on an opted-in page a **tap sends Escape, a hold ≥600 ms is viewer back**. Change `BACK_POLICY` in `public/app.js` (`'tap-escape-hold-back'` | `'escape'` | `'back'`), or per device with localStorage `thorBackPolicy`. Pages without the tag: B is back, as always.
+- **Injection.** Stream: the server's own socket to agent-browser's stream (`THOR_STREAM_WS`, default 9223; ack pacing, never acks, closes after 30 s idle) sends `input_keyboard` with `windowsVirtualKeyCode` (+ `text` for Enter). Checked 2026-12-03: key/code alone arrive with `keyCode 0` and Enter does not click, which is also why the touch keyboard's `pressKey` now sends codes. The stream **drops `autoRepeat`**, so repeats arrive with `e.repeat === false` in Stream. Live: `live-bridge.mjs` `key()` focuses `#liveFrame`, then `Input.dispatchKeyEvent` on the viewer's target.
+- **Tests:** `npm run test:intents` (19 checks: opted-in fixture logs trusted keys, Enter clicks the focused button, repeat, stick, B tap/hold, right stick, `input`, drawer release; the twin `test/fixtures/intents-off.html` gets no keys and still scrolls). `test/live.mjs` adds 3 Live checks on a headless host (same-site frame).
+- **Live hand check on the Thor** (no harness for Android Chrome): in Live, open an opted-in page (e.g. the worldbuilding GUI), then: D-pad moves focus, A activates, B tap closes a panel, B hold goes back, right stick scrolls; open and close the drawer and the address bar, then press an arrow (keys must reach the page again); repeat with a **cross-site** page (out-of-process frame, §9 [U]). Also check whether Android delivers the pad as key events as well (the window `keydown` handler is off while intents are on).
+
 ## Controller
 
-Buttons are learned by in-app calibration, not hardcoded, because the Thor pad ("Odin Controller", non-standard) has variable indices and phantom/sticky buttons (9 always, 4 intermittently). Controls panel (? button) has "Calibrate controller": it samples held/phantom buttons first (500ms) to exclude them, then steps through each action (tap, back, tabs, address bar, page up, page down) capturing one fresh button-down each, and saves the action->index map to localStorage ("thorButtons"). `BIND` loads it at startup over `DEFAULT_BIND`.
+Buttons are learned by in-app calibration, not hardcoded, because the Thor pad ("Odin Controller", non-standard) has variable indices and phantom/sticky buttons (9 always, 4 intermittently). Controls panel (? button) has "Calibrate controller": it samples held/phantom buttons first (500ms) to exclude them, then steps through each action (tap, back, tabs, address bar, page up, page down, hide, then the optional previous section, next section, menu, search, mark for intents apps; Skip any without a spare button) capturing one fresh button-down each, and saves the action->index map to localStorage ("thorButtons"). `BIND` loads it at startup over `DEFAULT_BIND`.
 
 Stable, not calibrated: D-pad = 12/13/14/15 (`DPAD`), left stick = axes 0/1 (scroll), right stick = axes 2/3 (pointer). Start, Select, L3, R3 are intercepted by Android/AYN Game Assistant and often do not reach the page; if calibration can't capture a button, use Skip and pick a working one.
 

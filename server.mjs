@@ -55,6 +55,7 @@ const OLD_THEME_FILE = process.env.THOR_THEME_FILE || '/home/key/.cache/thor-vie
 const SETTINGS = {                              // key -> { values, default }: the whole contract, in one place
   theme:  { values: ['standard', 'solid'], default: 'standard' },
   chrome: { values: ['shown', 'hidden'], default: 'shown' },   // 'hidden' = app hides its own UI too
+  input:  { values: ['touch', 'controller'], default: 'touch' }, // what Key last used, so an app can show its button legend
 };
 const DEFAULT_STATE = Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v.default]));
 let stateCache = null;
@@ -102,7 +103,80 @@ async function applyState(force = false, changed = null) {
 // kept so older callers and tests keep working
 async function getTheme() { return (await getState()).theme; }
 async function applyTheme(force = false) { return applyState(force); }
-live.onLiveContext(() => applyState().catch(() => {}));
+live.onLiveContext(() => { applyState().catch(() => {}); liveIntents(); });
+
+// ---------- controller intents (control-system v1; worldbuilding docs/architecture.md §9) ----------
+// A page opts in with <meta name="gamepad-intents" content="keys-v1">. For such a page the viewer turns the pad
+// into trusted key events (public/app.js pollPads). The server reads the tag on every navigation, in both modes,
+// and FAILS CLOSED: no tag, a page still loading, or an unreadable page means no keys. /api/input/key refuses
+// anything unless the last reading of the current page said keys-v1, so keys never leak into a page that didn't ask.
+const INTENTS_JS = `new Promise(r => { let done = false; const f = () => { if (done) return; done = true;
+  const m = document.querySelector('meta[name="gamepad-intents"]');
+  r(JSON.stringify({ url: location.href, intents: (m && m.content || '').trim(), loading: document.readyState === 'loading' })); };
+  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', f, { once: true }); setTimeout(f, 2500); } else f(); })`;
+let intents = { mode: '', url: '', intents: '', ok: false };   // the last reading; `ok` = this page asked for keys-v1
+const liveOn = () => live.modes.get().mode === 'live' && live.status().attached;
+function readIntents(v) {
+  let o = v; try { while (typeof o === 'string') o = JSON.parse(o); } catch { return null; }
+  return o && typeof o.url === 'string' ? o : null;
+}
+async function detectIntents() {
+  const mode = liveOn() ? 'live' : 'stream';
+  intents = { mode, url: '', intents: '', ok: false };                       // closed while we look
+  let got = null;
+  if (mode === 'live') { const r = await live.evalInFrame(INTENTS_JS); got = r.ok ? readIntents(r.value) : null; }
+  else { const r = await agentBrowserJson(['eval', INTENTS_JS]); got = r?.success !== false ? readIntents(r?.data?.result ?? r?.data) : null; }
+  if (!got) return { ...intents, reason: 'page unreadable' };
+  const ok = !got.loading && got.intents.split(/[\s,]+/).includes('keys-v1');
+  intents = { mode, url: got.url, intents: got.intents, ok, loading: !!got.loading };
+  return intents;
+}
+// Live: re-read on every new context of the live frame and tell the viewer over its event stream.
+async function liveIntents() { const r = await detectIntents().catch(() => null); if (r) live.emitEvent({ type: 'intents', ...r }); }
+// Stream injection goes through agent-browser's stream socket, the same path as the viewer's own typing, but with
+// windowsVirtualKeyCode (and text for Enter) so the page gets trusted events WITH default actions: checked
+// 2026-12-03, key/code alone arrive with keyCode 0 and Enter does not click. The stream drops `autoRepeat`.
+// The server's socket asks for ack pacing and never acks, so it receives at most one frame; it closes when idle.
+const STREAM_WS = process.env.THOR_STREAM_WS || 'ws://127.0.0.1:9223/';
+let kws = null, kwsReady = null, kwsIdle = null;
+function streamSocket() {
+  clearTimeout(kwsIdle); kwsIdle = setTimeout(() => { try { kws?.close(); } catch {} kws = null; kwsReady = null; }, 30000);
+  if (kws && kws.readyState === 1) return Promise.resolve(kws);
+  if (kwsReady) return kwsReady;
+  const u = new URL(STREAM_WS); u.searchParams.set('pacing', 'ack'); u.searchParams.set('maxFps', '1');
+  const ws = new WebSocket(u.href); kws = ws;
+  ws.onmessage = ev => {                                                     // a navigation closes the gate until re-read
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    const url = m.type === 'url' ? m.url : m.type === 'tabs' ? (m.tabs || []).find(t => t.active)?.url : null;
+    if (url && intents.mode === 'stream' && intents.url && url !== intents.url) intents = { ...intents, ok: false };
+  };
+  ws.onclose = () => { if (kws === ws) { kws = null; kwsReady = null; } };
+  kwsReady = new Promise(res => { ws.onopen = () => res(ws); ws.onerror = () => res(null); setTimeout(() => res(ws.readyState === 1 ? ws : null), 3000); });
+  return kwsReady;
+}
+// The keys the pad may send: non-printing only (amendment 1), plus `/` (search) and Space (mark), sent without text
+// so they never type into a field. [code, windowsVirtualKeyCode, text]
+const KEYS = {
+  ArrowUp: ['ArrowUp', 38], ArrowDown: ['ArrowDown', 40], ArrowLeft: ['ArrowLeft', 37], ArrowRight: ['ArrowRight', 39],
+  Enter: ['Enter', 13, '\r'], Escape: ['Escape', 27], PageUp: ['PageUp', 33], PageDown: ['PageDown', 34],
+  ContextMenu: ['ContextMenu', 93], '/': ['Slash', 191], ' ': ['Space', 32],
+};
+function keyEvent(p) {
+  const k = KEYS[p.key]; if (!k || !['down', 'up'].includes(p.type)) return null;
+  const [code, vk, text] = k, down = p.type === 'down';
+  return { type: down ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', key: p.key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk,
+    modifiers: p.alt ? 1 : 0, ...(down && text ? { text, unmodifiedText: text } : {}), ...(down && p.repeat ? { autoRepeat: true } : {}) };
+}
+async function sendKey(p) {
+  const e = keyEvent(p); if (!e) return { ok: false, reason: 'unknown key' };
+  const mode = liveOn() ? 'live' : live.modes.get().mode === 'stream' ? 'stream' : '';
+  if (!intents.ok || intents.mode !== mode) return { ok: false, reason: 'this page has not asked for controller keys' };
+  if (mode === 'live') return live.key(e);
+  const ws = await streamSocket(); if (!ws) return { ok: false, reason: 'browser stream not reachable' };
+  const { type, ...rest } = e;
+  ws.send(JSON.stringify({ type: 'input_keyboard', eventType: type, ...rest }));
+  return { ok: true };
+}
 
 // the shared tab list: { tabs: [{ id, url, title }], active, next }, persisted so every mode and reload gets it
 const TABS_FILE = process.env.THOR_TABS_FILE || '/home/key/.cache/thor-viewer-tabs.json';
@@ -317,6 +391,22 @@ createServer(async (req, res) => {
     const r = await applyState(isChange, isChange ? changed : null);           // a change always applies; a navigation skips defaults
     res.writeHead(200, { 'content-type': 'application/json' });
     return res.end(JSON.stringify(path === '/api/theme' ? { theme: state.theme, applied: !!(r && r.ok) } : { state, changed, applied: !!(r && r.ok) }));
+  }
+  // ---------- controller intents ----------
+  // GET  /api/input/intents[?url=]  -> { ok, intents, url, mode }: re-read when the page or mode changed
+  // POST /api/input/key {type: down|up, key, alt, repeat} -> a trusted key into an opted-in page (409 otherwise)
+  if (path === '/api/input/intents' && req.method === 'GET') {
+    const want = new URL(req.url, 'http://x').searchParams.get('url');
+    const fresh = intents.url && intents.mode === (liveOn() ? 'live' : 'stream') && !intents.loading && (!want || want === intents.url);
+    const r = fresh ? intents : await detectIntents();
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' }); return res.end(JSON.stringify(r));
+  }
+  if (path === '/api/input/key' && req.method === 'POST') {
+    if (!/^application\/json/.test(req.headers['content-type'] || '')) { res.writeHead(415); return res.end(); }
+    let body = ''; for await (const c of req) body += c;
+    let p = {}; try { p = JSON.parse(body || '{}'); } catch {}
+    const r = await sendKey(p);
+    res.writeHead(r.ok ? 200 : 409, { 'content-type': 'application/json' }); return res.end(JSON.stringify(r));
   }
   if (path === '/api/temp') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' });

@@ -43,7 +43,7 @@ function cdpProxy(listenPort, targetPort) {
   return { cut() { blocked = true; for (const x of socks) x.destroy(); }, heal() { blocked = false; }, close() { srv.close(); } };
 }
 let proxy = null;
-function serve(cmd, args, env) { const p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: 'ignore' }); procs.push(p); return p; }
+function serve(cmd, args, env) { const p = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: process.env.LIVE_TEST_VERBOSE ? 'inherit' : 'ignore' }); procs.push(p); return p; }   // LIVE_TEST_VERBOSE=1 shows server output
 
 try {
   serve(process.execPath, ['test/fixtures/serve.mjs'], { PORT: String(FIXTURE) });
@@ -115,6 +115,17 @@ try {
   check('back goes back inside the frame', !!(await until(async () => (await get('/api/live/status')).frameUrl === `${F}/`, 6000)));
   await post('/api/live/nav', { op: 'forward' });
   await until(async () => (await get('/api/live/status')).frameUrl === deep, 6000);
+
+  console.log('controller intents in Live (control-system v1; Android Chrome stays a hand check)');
+  await evalHost(`nav.open('${F}/intents.html'); 1`);
+  const li = await until(async () => { const r = await get('/api/input/intents'); return r.ok ? r : null; }, 8000);
+  check('live: the opted-in page is detected over CDP', li?.intents === 'keys-v1', li || await get('/api/input/intents'));
+  await post('/api/input/key', { type: 'down', key: 'Enter' }); await post('/api/input/key', { type: 'up', key: 'Enter' });
+  const lc = await until(async () => { const r = await post('/api/live/eval', { expression: 'JSON.stringify([__clicks, __keys])' }); const v = JSON.parse(r.value || '[0,[]]'); return v[0] ? v : null; }, 5000);
+  check('live: the key reaches the frame as a trusted Enter that clicks', lc?.[0] === 1 && lc[1].some(k => k.key === 'Enter' && k.trusted && k.keyCode === 13), lc);
+  await evalHost(`nav.open('${deep}'); 1`);
+  const lo = await until(async () => { const r = await get('/api/input/intents'); return r.url === deep && !r.ok ? r : null; }, 8000);
+  check('live: a page without the tag is read as closed and refuses keys', !!lo && (await post('/api/input/key', { type: 'down', key: 'Enter' })).ok === false, lo);
 
   console.log('borrowing (agent needs its headless page)');
   await post('/api/live/eval', { expression: 'window.__n=0;(function f(){__n++;requestAnimationFrame(f)})();1' });

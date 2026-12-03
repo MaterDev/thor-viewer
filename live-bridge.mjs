@@ -303,6 +303,20 @@ export async function evalInFrame(expression) {
   return { ok: true, value: r.result?.result?.value };
 }
 
+// Controller intents (control-system v1): a trusted key into the live page. The key goes to the viewer's own target
+// and Chrome routes it to the focused frame, so the live iframe is focused first (also after the drawer or the URL
+// bar took focus). Input.dispatchKeyEvent, never dispatchEvent in the frame: only trusted events get default actions.
+// [U] whether Android Chrome routes it into a cross-site (out-of-process) frame is a hand check on the device.
+const FOCUS_FRAME_JS = `(() => { const f = document.getElementById('liveFrame'); if (f && document.activeElement !== f) f.focus(); return !!f; })()`;
+export async function key(e) {
+  if (!attached()) return { ok: false, reason: 'not attached' };
+  if (modes.get().mode === 'borrowed') return { ok: false, reason: 'the live page is paused while an agent borrows the headless page' };
+  if (e.type !== 'keyUp') await S.cdp.send('Runtime.evaluate', { expression: FOCUS_FRAME_JS, returnByValue: true }, null, 1500);
+  const r = await S.cdp.send('Input.dispatchKeyEvent', e, null, 2000);
+  return r.error ? { ok: false, reason: String(r.error.message || r.error) } : { ok: true };
+}
+export function emitEvent(ev) { emit(ev); }
+
 export function status() {
   return { attached: attached(), mode: modes.get().mode, endpoint: ENDPOINT, targetId: S.targetId, frameUrl: S.url, title: S.title, outOfProcess: !!S.liveSession, clients: S.clients.size };
 }
